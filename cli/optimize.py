@@ -38,7 +38,7 @@ def main() -> int:
         f"contrast={args.contrast_boost} ({args.contrast_factor}x) | "
         f"4-level={args.eink_quantize} | "
         f"{args.max_width}x{args.max_height} | "
-        f"remove_fonts={args.remove_fonts} | "
+        f"remove_fonts={args.remove_fonts} (keep_device_fonts={args.keep_device_fonts}) | "
         f"clean_css={args.remove_css} | "
         f"text_cleanup={args.text_cleanup}"
     )
@@ -139,7 +139,13 @@ def build_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument("--light-novel", action="store_true", help="rotate/split landscape light-novel images")
     parser.add_argument("--rotate-right", action="store_true", help="rotate light-novel images right instead of left")
-    parser.add_argument("--no-remove-fonts", dest="remove_fonts", action="store_false", help="keep embedded fonts")
+    parser.add_argument("--no-remove-fonts", dest="remove_fonts", action="store_false", help="keep all embedded fonts")
+    parser.add_argument(
+        "--strip-all-fonts",
+        dest="keep_device_fonts",
+        action="store_false",
+        help="remove every embedded font, including the publisher fonts CrossPoint X4 Pro/EEGO can draw",
+    )
     parser.add_argument("--no-remove-css", dest="remove_css", action="store_false", help="keep unused CSS")
     parser.add_argument("--no-generate-cover", dest="generate_cover", action="store_false", help="do not generate a missing cover")
     parser.add_argument("--no-clean-metadata", dest="clean_metadata", action="store_false", help="keep store-specific metadata")
@@ -185,6 +191,7 @@ def build_parser() -> argparse.ArgumentParser:
         eink_quantize=True,
         text_modes=True,
         remove_fonts=True,
+        keep_device_fonts=True,
         remove_css=True,
         generate_cover=True,
         clean_metadata=True,
@@ -205,6 +212,7 @@ def build_options(args: argparse.Namespace) -> ProcessingOptions:
         eink_quantize=args.eink_quantize,
         text_modes=args.text_modes,
         remove_fonts=args.remove_fonts,
+        keep_device_fonts=args.keep_device_fonts,
         remove_unused_css=args.remove_css,
         light_novel_mode=args.light_novel or args.split != "none",
         light_novel_rotate_left=not args.rotate_right,

@@ -22,6 +22,9 @@ from image_processor import (
 from metadata_handler import (
     extract_metadata, update_metadata, strip_store_metadata, format_filename
 )
+from font_keeper import (
+    deobfuscatable_fonts, loadable_fonts, keep_device_fonts_in_css, prune_encryption_xml,
+)
 from html_cleaner import (
     repair_html, remove_unused_css, collect_used_selectors,
     remove_embedded_fonts_from_css, find_font_files, normalize_whitespace,
@@ -63,6 +66,7 @@ class ProcessingOptions:
     eink_quantize: bool = True  # 4-level grayscale for SSD1677
     text_modes: bool = True  # black/white diagrams, inverted dark screenshots
     remove_fonts: bool = True
+    keep_device_fonts: bool = True  # with remove_fonts: keep publisher fonts CrossPoint can draw
     remove_unused_css: bool = True
     light_novel_mode: bool = False
     light_novel_rotate_left: bool = True
@@ -94,6 +98,7 @@ class ProcessingReport:
     images_total: int = 0
     image_formats: dict = field(default_factory=dict)  # e.g. {"PNG→JPEG": 5, "baseline JPEG": 3}
     fonts_removed: int = 0
+    fonts_kept: int = 0
     css_rules_removed: int = 0
     svg_covers_fixed: int = 0
     toc_status: str = ''
@@ -117,6 +122,8 @@ class ProcessingReport:
 
         if self.fonts_removed > 0:
             parts.append(f"Removed {self.fonts_removed} embedded fonts")
+        if self.fonts_kept > 0:
+            parts.append(f"Kept {self.fonts_kept} publisher fonts")
 
         if self.css_rules_removed > 0:
             parts.append(f"Stripped {self.css_rules_removed} unused CSS rules")
@@ -390,25 +397,41 @@ def process_epub(input_path: str, output_path: str,
             font_files = content_files['fonts']
 
             if font_files:
-                # Remove @font-face from CSS
+                loadable = set()
+                if options.keep_device_fonts:
+                    loadable = loadable_fonts(font_files, deobfuscatable_fonts(work_dir))
+                kept_fonts = set()
+
+                # Rewrite @font-face rules naming a kept font; remove the rest
                 for css_path in content_files['css']:
                     if os.path.exists(css_path):
                         with open(css_path, 'r', encoding='utf-8', errors='ignore') as f:
                             css_text = f.read()
-                        cleaned, removed = remove_embedded_fonts_from_css(css_text)
+                        if loadable:
+                            cleaned, kept, removed = keep_device_fonts_in_css(css_text, css_path, loadable, work_dir)
+                            kept_fonts |= kept
+                            changed = cleaned != css_text
+                        else:
+                            cleaned, removed = remove_embedded_fonts_from_css(css_text)
+                            changed = removed > 0
                         report.fonts_removed += removed
-                        if removed > 0:
+                        if changed:
                             with open(css_path, 'w', encoding='utf-8') as f:
                                 f.write(cleaned)
 
-                # Remove font files
-                for font_path in font_files:
+                # Remove font files no kept rule names
+                removed_fonts = [p for p in font_files if os.path.abspath(p) not in kept_fonts
+                                 and os.path.normpath(os.path.abspath(p)) not in kept_fonts]
+                report.fonts_kept = len(font_files) - len(removed_fonts)
+                for font_path in removed_fonts:
                     if os.path.exists(font_path):
                         os.unlink(font_path)
                         report.fonts_removed += 1
 
-                # Remove from OPF manifest
-                update_opf_remove_fonts(opf_path, font_files)
+                # Remove from OPF manifest and encryption.xml
+                if removed_fonts:
+                    update_opf_remove_fonts(opf_path, removed_fonts)
+                    prune_encryption_xml(work_dir, removed_fonts)
 
         # Step 14: Normalize whitespace and page breaks (82%)
         _progress(82, "Normalizing content...")
